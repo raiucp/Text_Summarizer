@@ -1,128 +1,43 @@
-# print("1:")
-import nltk
-import string
+"""URL summarization module - fetches a webpage and returns a summary."""
 from lxml import html
 import requests
 from readability import Document
-from urllib import request
-import re
-from collections import defaultdict
-from string import punctuation
-from heapq import nlargest
-import copy
-from nltk.tokenize import sent_tokenize,word_tokenize
-from nltk.corpus import stopwords
-try:
-    import urllib.request as urllib2
-except ImportError:
-    import urllib2
+from summarizer import FrequencySummarizer
 
+# Reuse a single summarizer instance across requests
+_fs = FrequencySummarizer()
 
-class FrequencySummarizer:
-  def __init__(self, min_cut=0.1, max_cut=0.9):
-    """
-     Initilize the text summarizer.
-     Words that have a frequency term lower than min_cut 
-     or higer than max_cut will be ignored.
-    """
-    self._min_cut = min_cut
-    self._max_cut = max_cut 
-    self._stopwords = set(stopwords.words('english') + list(punctuation))
-
-  def _compute_frequencies(self, word_sent):
-    """ 
-      Compute the frequency of each of word.
-      Input: 
-       word_sent, a list of sentences already tokenized.
-      Output: 
-       freq, a dictionary where freq[w] is the frequency of w.
-    """
-    freq = defaultdict(int)
-    for s in word_sent:
-      for word in s:
-        if word not in self._stopwords:
-          freq[word] += 1
-    # frequencies normalization and fitering
-#     print(freq)
-    m = float(max(freq.values()))
-    freq_words = copy.deepcopy(freq)
-    for w in freq.keys():
-      freq[w] = freq[w]/m
-      freq_words[w] = freq_words[w]/m
-      if freq[w] >= self._max_cut or freq[w] <= self._min_cut:
-        del freq_words[w]
-    return freq_words
-
-  def summarize(self, text, n):
-    """
-      Return a list of n sentences 
-      which represent the summary of text.
-    """
-    sents = sent_tokenize(text)
-    assert n <= len(sents)
-    word_sent = [word_tokenize(s.lower()) for s in sents]
-    self._freq = self._compute_frequencies(word_sent)
-    ranking = defaultdict(int)
-    for i,sent in enumerate(word_sent):
-      for w in sent:
-        if w in self._freq:
-          ranking[i] += self._freq[w]
-    sents_idx = self._rank(ranking, n)    
-    return [sents[j] for j in sents_idx]
-
-  def _rank(self, ranking, n):
-    """ return the first n sentences with highest ranking """
-    return nlargest(n, ranking, key=ranking.get)
-# print("5:")
 
 def get_url(url_var):
-  response = requests.get(url_var)
-  tree = html.fromstring(response.content)
-  doc = Document(response.text)
-  # print(doc.title())
-  tree_text = tree.xpath('//p/text() | //p/a/text() |//p/b/text() | //div/text() | //h2/text() | //h1/text() | //h2/a/text() | //h3/text() | //h3/a/text()')
-  # tree_text = tree.xpath('//div/text()')
-  # print(tree_text)
-  # response=request.urlopen("https://en.wikipedia.org/wiki/Louis_Tomlinson")
-  # print("URL:",response.geturl())
+    """Fetch URL content and summarize it. Returns summary string."""
+    response = requests.get(url_var, timeout=10)
+    tree = html.fromstring(response.content)
+    doc = Document(response.text)
 
-  # print("2:")
-  text=""
-  file=open('text_with_b.txt','w+')
-  for x in tree_text:
-      if("'b'" in x):
-          x.strip("'b'")
-      file.write(str(x.encode("utf-8")))
-  file.close()
+    tree_text = tree.xpath(
+        '//p/text() | //p/a/text() | //p/b/text() | //div/text() '
+        '| //h2/text() | //h1/text() | //h2/a/text() '
+        '| //h3/text() | //h3/a/text()'
+    )
 
-  # print("3:")
-  s0='"b"'
-  s1="'b'"
-  s2="'b"
-  s3="b'"
-  # print(set(string.printable))
-  # pattern = "\"(?=[<\"]+,)[>\"]+\""
-  with open('text_with_b.txt', 'r') as infile, \
-       open('text_document.txt', 'w') as outfile:
-      data = infile.read()
-      data = data.replace(s0,"")
-      data = data.replace(s1, "")
-      data = data.replace(s2, "")
-      data = data.replace(s3, "")
-      outfile.write(data)
-  infile.close()
-  outfile.close()
+    # Build text in memory instead of writing intermediate files
+    raw_parts = []
+    for x in tree_text:
+        encoded = str(x.encode("utf-8"))
+        raw_parts.append(encoded)
+    raw_text = "".join(raw_parts)
 
-  print(doc.title())
-  print()
-  fs = FrequencySummarizer()
-  f=open('result.txt','w+')
-  f.write(str(doc.title()+'\n'))
-  with open('text_document.txt',"r") as file:
-      text=file.read()
-      for s in fs.summarize(text,4):
-          f.write(str('*'+s))
-          print()
-  f.close()
-  # starting summarizer 
-  # print("4:")
+    # Clean up encoding artifacts in memory
+    for pattern in ['"b"', "'b'", "'b", "b'"]:
+        raw_text = raw_text.replace(pattern, "")
+
+    # Summarize directly from string
+    title = doc.title()
+    sentences = _fs.summarize(raw_text, 4)
+    result = title + '\n' + ''.join('*' + s for s in sentences)
+
+    # Write result file (needed by app.py)
+    with open('result.txt', 'w', encoding='utf-8') as f:
+        f.write(result)
+
+    return result
