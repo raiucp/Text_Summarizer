@@ -1,0 +1,7 @@
+Flask
+nltk
+lxml
+readability-lxml
+requests
+SpeechRecognition
+PyPDF2
